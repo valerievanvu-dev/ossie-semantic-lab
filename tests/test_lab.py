@@ -128,8 +128,10 @@ def test_provider_is_guessed_from_model():
 
 def test_scoring():
     from agent_eval.run_eval import is_correct
-    assert is_correct(806_000, 806_154.88) and not is_correct(780_000, 806_154.88)
-    assert is_correct(33.0, 0.3304) and is_correct(0.33, 0.3304) and not is_correct(None, 1)
+    assert is_correct(806_155, 806_154.88) and is_correct(806_154.88, 806_154.88)
+    assert not is_correct(806_331.16, 806_154.88)   # refunds by refund date: a real definition error
+    assert is_correct(0.3304, 0.330434) and is_correct(33.04, 0.330434) and not is_correct(0.3415, 0.330434)
+    assert is_correct(86, 86.0) and not is_correct(87, 86.0) and not is_correct(None, 1)
 
 
 def test_run_sql_is_read_only(engine):

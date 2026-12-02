@@ -51,12 +51,20 @@ def gold_answers(engine: Engine, questions: list[dict]) -> dict[str, float]:
             for q in questions}
 
 
-def is_correct(answer: float | None, gold: float, rel_tol: float = 0.005) -> bool:
-    """Within 0.5% of the gold value. A ratio given as a percentage (33 for 0.33) also counts."""
+def is_correct(answer: float | None, gold: float) -> bool:
+    """Correct means the same number up to rounding, not "close enough".
+
+    Definition mistakes are often small (refunds dated by refund date instead of
+    invoice date moved Q3 revenue by 0.02%), so a percentage tolerance would hide
+    the very drift this evaluation measures. Allowed: rounding to the whole dollar or
+    unit (|gold| >= 100), to 3 decimals for ratios and small values, or 0.01% either way.
+    A ratio given as a percentage (33.04 for 0.3304) also counts.
+    """
     if answer is None or gold is None:
         return False
+    tol = max(1e-4 * abs(gold), 0.5 if abs(gold) >= 100 else 5e-4)
     candidates = [answer] + ([answer / 100] if abs(gold) < 1 else [])
-    return any(abs(a - gold) <= max(rel_tol * abs(gold), 1e-9) for a in candidates)
+    return any(abs(a - gold) <= tol for a in candidates)
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -145,7 +153,7 @@ def write_html(path: Path, meta: dict, summary: dict) -> None:
 </style></head><body><main>
 <h1>{html.escape(headline)}</h1>
 <p class="muted">{meta['questions']} business questions about a fictional SaaS company, answered by {html.escape(meta['model'])}
-({meta['repeats']} run{'s' if meta['repeats'] > 1 else ''} each). An answer counts when it is within 0.5% of the official number.</p>
+({meta['repeats']} run{'s' if meta['repeats'] > 1 else ''} each). An answer counts when it equals the official number up to rounding.</p>
 {note}
 <div class="chart" role="img" aria-label="{html.escape(headline)}">{bars}</div>
 <div class="wrap"><table><thead><tr><th>Condition</th><th class="num">Definition-sensitive</th>
@@ -188,10 +196,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         if provider == "openai":
             import openai
-            client = openai.OpenAI()
+            client = openai.OpenAI(max_retries=10)
         else:
             import anthropic
-            client = anthropic.Anthropic()
+            client = anthropic.Anthropic(max_retries=10)  # waits out rate limits (429) with backoff
 
     local = threading.local()
 

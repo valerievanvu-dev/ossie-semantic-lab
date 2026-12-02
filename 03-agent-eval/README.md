@@ -9,7 +9,10 @@ each with one numeric answer, under three conditions:
 | `with_ossie` | The same, plus the whole Ossie model in the prompt |
 | `ossie_tools` | No SQL. Semantic-layer tools: `list_metrics`, `describe_metric`, `list_dimensions`, `query_metrics` (the same tools the MCP server in Project 4 serves) |
 
-An answer is correct when it's within 0.5% of the official number. 16 questions are
+An answer is correct when it equals the official number up to rounding (whole dollars
+or units, 3 decimals for ratios). A percentage tolerance would hide small definition
+mistakes: in testing, an agent that netted refunds by refund date instead of invoice
+date was only 0.02% off on Q3 revenue. 16 questions are
 *definition-sensitive*: the right answer depends on a rule the raw tables don't reveal,
 such as excluding test accounts, netting refunds, leaving out trials, or knowing that
 "bookings" isn't revenue. 4 are straightforward.
