@@ -1,7 +1,7 @@
 # Project 3: does a semantic model make an AI agent more accurate?
 
-Claude answers 20 business questions about Orbitly, each with one numeric answer, under
-three conditions:
+An AI agent (Claude or an OpenAI model) answers 20 business questions about Orbitly,
+each with one numeric answer, under three conditions:
 
 | Condition | What the agent gets |
 |---|---|
@@ -21,12 +21,22 @@ A bug in the compiler can't quietly move the goalposts.
 ## Run it
 
 ```bash
+# OpenAI (Chat Completions API with function tools)
+export OPENAI_API_KEY=sk-...
+uv run lab-eval --provider openai                 # default model gpt-6.2-sol
+uv run lab-eval --model gpt-6.2-astra             # the provider is guessed from the model name
+
+# Anthropic
 export ANTHROPIC_API_KEY=sk-ant-...
-uv run lab-eval                                   # 20 questions x 3 conditions = 60 agent runs
+uv run lab-eval                                   # default model claude-sonnet-5-5
+
 uv run lab-eval --questions q01,q03,q05 --repeats 3
-uv run lab-eval --model claude-haiku-5-5          # compare models
-uv run lab-eval --dry-run                         # no key, no cost: checks the harness only
+uv run lab-eval --dry-run --provider openai       # no key, no cost: checks the harness only
 ```
+
+Both providers get the same prompts, tools and scoring, so you can compare models
+from different companies on the same 20 questions. Each full run is 60 agent
+conversations (20 questions x 3 conditions).
 
 Each run writes `results/<timestamp>/` with every trace (`results.jsonl`), a summary
 table (`summary.md`) and a shareable chart (`report.html`). Token totals are printed so
@@ -34,8 +44,8 @@ you can work out the cost from current API pricing. The full run is about 60
 conversations of a few turns each. The `with_ossie` prompt is the longest, at roughly
 19,000 characters.
 
-> The workspace this was built in had no API key, so the harness has only been checked
-> with `--dry-run` (scripted answers). Real accuracy numbers come from your first run.
+> So far the harness has only been checked with `--dry-run` (scripted answers, in both
+> the Anthropic and OpenAI API shapes). Real accuracy numbers come from your first run.
 
 ## What to look for, and what to write up
 

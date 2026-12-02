@@ -1,7 +1,8 @@
 """Run the agent evaluation and write a report.
 
-    export ANTHROPIC_API_KEY=...
+    export ANTHROPIC_API_KEY=...                      # or OPENAI_API_KEY with --provider openai
     uv run lab-eval                                   # all 20 questions x 3 conditions
+    uv run lab-eval --provider openai                 # OpenAI (default model gpt-6.2-sol)
     uv run lab-eval --questions q01,q03 --repeats 3   # a quick, repeated subset
     uv run lab-eval --dry-run                         # harness check, no API calls
 
@@ -25,14 +26,15 @@ from pathlib import Path
 
 import yaml
 
-from agent_eval.agent import CONDITIONS, Trace, run_agent
+from agent_eval.agent import CONDITIONS, Trace, provider_for, run_agent
 from lab.engine import Engine
 from lab.tools import SemanticTools
 
 HERE = Path(__file__).resolve().parent.parent
 QUESTIONS = HERE / "questions.yaml"
 RESULTS = HERE / "results"
-DEFAULT_MODEL = os.environ.get("LAB_EVAL_MODEL", "claude-sonnet-5-5")
+DEFAULT_MODELS = {"anthropic": "claude-sonnet-5-5", "openai": "gpt-6.2-sol"}
+KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 LABELS = {"schema_only": "Raw schema only", "with_ossie": "Schema + Ossie model in prompt",
           "ossie_tools": "Ossie semantic-layer tools"}
 
@@ -155,7 +157,10 @@ test accounts, netting refunds or leaving out free trials.</p>
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Evaluate an AI agent with and without an Ossie semantic model.")
-    p.add_argument("--model", default=DEFAULT_MODEL)
+    p.add_argument("--provider", choices=["anthropic", "openai"],
+                   help="which API to call (default: guessed from --model, else anthropic)")
+    p.add_argument("--model", default=os.environ.get("LAB_EVAL_MODEL"),
+                   help="model id (default: claude-sonnet-5-5, or gpt-6.2-sol with --provider openai)")
     p.add_argument("--conditions", default=",".join(CONDITIONS))
     p.add_argument("--questions", help="comma-separated ids, e.g. q01,q05")
     p.add_argument("--repeats", type=int, default=1)
@@ -171,17 +176,22 @@ def main(argv: list[str] | None = None) -> int:
     questions = load_questions(args.questions.split(",") if args.questions else None)
     gold = gold_answers(Engine(), questions)
 
+    provider = args.provider or (provider_for(args.model) if args.model else "anthropic")
     if args.dry_run:
-        from agent_eval.fake_client import FakeClient
-        client = FakeClient(questions)
-        model = "dry-run (scripted)"
+        from agent_eval.fake_client import FakeClient, FakeOpenAIClient
+        client = FakeOpenAIClient(questions) if provider == "openai" else FakeClient(questions)
+        model = f"dry-run (scripted, {provider} API shape)"
     else:
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            print("Set ANTHROPIC_API_KEY first (or use --dry-run to test the harness).", file=sys.stderr)
+        model = args.model or DEFAULT_MODELS[provider]
+        if not os.environ.get(KEY_ENV[provider]):
+            print(f"Set {KEY_ENV[provider]} first (or use --dry-run to test the harness).", file=sys.stderr)
             return 2
-        import anthropic
-        client = anthropic.Anthropic()
-        model = args.model
+        if provider == "openai":
+            import openai
+            client = openai.OpenAI()
+        else:
+            import anthropic
+            client = anthropic.Anthropic()
 
     local = threading.local()
 
@@ -190,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         if not hasattr(local, "engine"):
             local.engine = Engine()
             local.tools = SemanticTools(local.engine)
-        t: Trace = run_agent(client, model, cond, q, local.engine, local.tools)
+        t: Trace = run_agent(client, model, cond, q, local.engine, local.tools, provider=provider)
         row = asdict(t) | {"question": q["question"], "kind": q["kind"], "gold": gold[q["id"]], "repeat": rep}
         row["correct"] = is_correct(t.answer, gold[q["id"]])
         mark = "ok " if row["correct"] else "MISS"
@@ -206,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     started = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     out = args.out or RESULTS / (started + ("_dry-run" if args.dry_run else ""))
     out.mkdir(parents=True, exist_ok=True)
-    meta = {"model": model, "started": started, "questions": len(questions), "repeats": args.repeats,
+    meta = {"model": model, "provider": provider, "started": started, "questions": len(questions), "repeats": args.repeats,
             "dry_run": args.dry_run, "conditions": conditions}
     summary = summarize(rows)
     with (out / "results.jsonl").open("w", encoding="utf-8") as f:

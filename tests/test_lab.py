@@ -111,13 +111,19 @@ def test_drift_demo(engine):
 
 
 # --- Project 3: evaluation harness ----------------------------------------------------------
-def test_eval_dry_run_end_to_end(tmp_path):
+@pytest.mark.parametrize("provider", ["anthropic", "openai"])
+def test_eval_dry_run_end_to_end(tmp_path, provider):
     from agent_eval.run_eval import main
-    assert main(["--dry-run", "--workers", "2", "--out", str(tmp_path)]) == 0
+    assert main(["--dry-run", "--provider", provider, "--workers", "2", "--out", str(tmp_path)]) == 0
     summary = json.loads((tmp_path / "summary.json").read_text())["summary"]
     assert {c: s["accuracy"] for c, s in summary.items()} == {
         "schema_only": 1.0, "with_ossie": 1.0, "ossie_tools": 1.0}
     assert (tmp_path / "report.html").exists() and (tmp_path / "summary.md").exists()
+
+
+def test_provider_is_guessed_from_model():
+    from agent_eval.agent import provider_for
+    assert provider_for("claude-sonnet-5-5") == "anthropic" and provider_for("gpt-6.2-sol") == "openai"
 
 
 def test_scoring():

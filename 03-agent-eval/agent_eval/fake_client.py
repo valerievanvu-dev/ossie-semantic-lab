@@ -49,3 +49,33 @@ class FakeMessages:
 class FakeClient:
     def __init__(self, questions: list[dict]):
         self.messages = FakeMessages(questions)
+
+
+class _FakeOpenAICompletions:
+    """Same scripted policy, in the shape of OpenAI's Chat Completions API."""
+
+    def __init__(self, questions: list[dict]):
+        self.inner = FakeMessages(questions)
+
+    def create(self, *, model, messages, tools, **_):
+        # Translate the OpenAI transcript into the Anthropic shape the policy reads.
+        user_q = next(m["content"] for m in messages if m["role"] == "user")
+        converted: list[dict] = [{"role": "user", "content": user_q}]
+        for m in messages[2:]:
+            if m["role"] == "assistant":
+                converted.append({"role": "assistant", "content": []})
+            elif m["role"] == "tool":
+                converted.append({"role": "user", "content": [{"type": "tool_result", "content": m["content"]}]})
+        names = [{"name": t["function"]["name"]} for t in tools]
+        step = self.inner.create(model=model, max_tokens=0, system="", tools=names, messages=converted)
+        call = step.content[0]
+        tool_call = SimpleNamespace(id=call["id"], type="function",
+                                    function=SimpleNamespace(name=call["name"], arguments=json.dumps(call["input"])))
+        message = SimpleNamespace(content=None, tool_calls=[tool_call])
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)],
+                               usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=50))
+
+
+class FakeOpenAIClient:
+    def __init__(self, questions: list[dict]):
+        self.chat = SimpleNamespace(completions=_FakeOpenAICompletions(questions))

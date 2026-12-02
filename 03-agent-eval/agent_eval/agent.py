@@ -115,45 +115,109 @@ def _block(b: Any, key: str, default=None):
     return b.get(key, default) if isinstance(b, dict) else getattr(b, key, default)
 
 
+def _execute(name: str, args: dict, engine: Engine, tools: SemanticTools, trace: Trace) -> dict:
+    out = run_sql(engine, args.get("query", "")) if name == "run_sql" else tools.call(name, args)
+    trace.tool_calls.append({"tool": name, "input": args,
+                             "error": out.get("error") if isinstance(out, dict) else None})
+    return out
+
+
+def _submit(args: dict, trace: Trace, t0: float) -> Trace:
+    trace.answer = float(args["value"])
+    trace.explanation = args.get("explanation", "")
+    trace.tool_calls.append({"tool": "submit_answer", "input": args})
+    trace.seconds = time.time() - t0
+    return trace
+
+
+def provider_for(model: str) -> str:
+    """Guess the API from the model name: claude-* is Anthropic, anything else OpenAI."""
+    return "anthropic" if model.startswith("claude") else "openai"
+
+
 def run_agent(client: Any, model: str, condition: str, question: dict, engine: Engine,
-              tools: SemanticTools, max_tokens: int = 2048) -> Trace:
+              tools: SemanticTools, max_tokens: int = 2048, provider: str | None = None) -> Trace:
+    provider = provider or provider_for(model)
     system, tool_defs = build_setup(condition, engine, tools)
     trace = Trace(condition, question["id"])
-    messages: list[dict] = [{"role": "user", "content": question["question"]}]
     t0 = time.time()
     try:
-        for _ in range(MAX_TURNS):
-            resp = client.messages.create(model=model, max_tokens=max_tokens, system=system,
-                                          tools=tool_defs, messages=messages)
-            trace.turns += 1
-            usage = _block(resp, "usage")
-            trace.input_tokens += _block(usage, "input_tokens", 0) or 0
-            trace.output_tokens += _block(usage, "output_tokens", 0) or 0
-            content = _block(resp, "content", [])
-            messages.append({"role": "assistant", "content": content})
-            results = []
-            for b in content:
-                if _block(b, "type") != "tool_use":
-                    continue
-                name, args, tid = _block(b, "name"), _block(b, "input") or {}, _block(b, "id")
-                if name == "submit_answer":
-                    trace.answer = float(args["value"])
-                    trace.explanation = args.get("explanation", "")
-                    trace.tool_calls.append({"tool": name, "input": args})
-                    trace.seconds = time.time() - t0
-                    return trace
-                out = run_sql(engine, args.get("query", "")) if name == "run_sql" else tools.call(name, args)
-                trace.tool_calls.append({"tool": name, "input": args,
-                                         "error": out.get("error") if isinstance(out, dict) else None})
-                results.append({"type": "tool_result", "tool_use_id": tid,
-                                "content": json.dumps(out, default=str)[:20_000]})
-            if not results:
-                trace.error = "agent stopped without calling submit_answer"
-                break
-            messages.append({"role": "user", "content": results})
+        if provider == "openai":
+            _openai_loop(client, model, system, tool_defs, question, engine, tools, trace, t0, max_tokens)
         else:
-            trace.error = f"no answer after {MAX_TURNS} turns"
+            _anthropic_loop(client, model, system, tool_defs, question, engine, tools, trace, t0, max_tokens)
+        if trace.answer is not None:
+            return trace
     except Exception as e:  # network or API errors are recorded, not fatal to the whole run
         trace.error = f"{type(e).__name__}: {e}"
     trace.seconds = time.time() - t0
     return trace
+
+
+def _anthropic_loop(client, model, system, tool_defs, question, engine, tools, trace, t0, max_tokens) -> None:
+    """Anthropic Messages API: tool_use blocks in, tool_result blocks back."""
+    messages: list[dict] = [{"role": "user", "content": question["question"]}]
+    for _ in range(MAX_TURNS):
+        resp = client.messages.create(model=model, max_tokens=max_tokens, system=system,
+                                      tools=tool_defs, messages=messages)
+        trace.turns += 1
+        usage = _block(resp, "usage")
+        trace.input_tokens += _block(usage, "input_tokens", 0) or 0
+        trace.output_tokens += _block(usage, "output_tokens", 0) or 0
+        content = _block(resp, "content", [])
+        messages.append({"role": "assistant", "content": content})
+        results = []
+        for b in content:
+            if _block(b, "type") != "tool_use":
+                continue
+            name, args, tid = _block(b, "name"), _block(b, "input") or {}, _block(b, "id")
+            if name == "submit_answer":
+                _submit(args, trace, t0)
+                return
+            out = _execute(name, args, engine, tools, trace)
+            results.append({"type": "tool_result", "tool_use_id": tid,
+                            "content": json.dumps(out, default=str)[:20_000]})
+        if not results:
+            trace.error = "agent stopped without calling submit_answer"
+            return
+        messages.append({"role": "user", "content": results})
+    trace.error = f"no answer after {MAX_TURNS} turns"
+
+
+def _openai_loop(client, model, system, tool_defs, question, engine, tools, trace, t0, max_tokens) -> None:
+    """OpenAI Chat Completions API: function tools, tool_calls in, role=tool messages back."""
+    fn_tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                  "parameters": t["input_schema"]}} for t in tool_defs]
+    messages: list[dict] = [{"role": "system", "content": system},
+                            {"role": "user", "content": question["question"]}]
+    for _ in range(MAX_TURNS):
+        resp = client.chat.completions.create(model=model, messages=messages, tools=fn_tools,
+                                              max_completion_tokens=max_tokens)
+        trace.turns += 1
+        usage = _block(resp, "usage")
+        trace.input_tokens += _block(usage, "prompt_tokens", 0) or 0
+        trace.output_tokens += _block(usage, "completion_tokens", 0) or 0
+        msg = _block(_block(resp, "choices")[0], "message")
+        calls = _block(msg, "tool_calls") or []
+        messages.append({"role": "assistant", "content": _block(msg, "content"),
+                         "tool_calls": [{"id": _block(c, "id"), "type": "function",
+                                         "function": {"name": _block(_block(c, "function"), "name"),
+                                                      "arguments": _block(_block(c, "function"), "arguments")}}
+                                        for c in calls] or None})
+        if not calls:
+            trace.error = "agent stopped without calling submit_answer"
+            return
+        for c in calls:
+            fn = _block(c, "function")
+            name = _block(fn, "name")
+            try:
+                args = json.loads(_block(fn, "arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            if name == "submit_answer":
+                _submit(args, trace, t0)
+                return
+            out = _execute(name, args, engine, tools, trace)
+            messages.append({"role": "tool", "tool_call_id": _block(c, "id"),
+                             "content": json.dumps(out, default=str)[:20_000]})
+    trace.error = f"no answer after {MAX_TURNS} turns"
