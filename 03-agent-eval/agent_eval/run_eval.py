@@ -1,8 +1,8 @@
 """Run the agent evaluation and write a report.
 
-    export ANTHROPIC_API_KEY=...                      # or OPENAI_API_KEY with --provider openai
-    uv run lab-eval                                   # all 20 questions x 3 conditions
-    uv run lab-eval --provider openai                 # OpenAI (default model gpt-6.2-sol)
+    export OPENAI_API_KEY=...                         # or ANTHROPIC_API_KEY with --provider anthropic
+    uv run lab-eval                                   # all 20 questions x 3 conditions, OpenAI (gpt-6.2-sol)
+    uv run lab-eval --provider anthropic              # Anthropic (default model claude-sonnet-5-5)
     uv run lab-eval --questions q01,q03 --repeats 3   # a quick, repeated subset
     uv run lab-eval --dry-run                         # harness check, no API calls
 
@@ -158,9 +158,9 @@ test accounts, netting refunds or leaving out free trials.</p>
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Evaluate an AI agent with and without an Ossie semantic model.")
     p.add_argument("--provider", choices=["anthropic", "openai"],
-                   help="which API to call (default: guessed from --model, else anthropic)")
+                   help="which API to call (default: guessed from --model, else openai)")
     p.add_argument("--model", default=os.environ.get("LAB_EVAL_MODEL"),
-                   help="model id (default: claude-sonnet-5-5, or gpt-6.2-sol with --provider openai)")
+                   help="model id (default: gpt-6.2-sol, or claude-sonnet-5-5 with --provider anthropic)")
     p.add_argument("--conditions", default=",".join(CONDITIONS))
     p.add_argument("--questions", help="comma-separated ids, e.g. q01,q05")
     p.add_argument("--repeats", type=int, default=1)
@@ -176,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     questions = load_questions(args.questions.split(",") if args.questions else None)
     gold = gold_answers(Engine(), questions)
 
-    provider = args.provider or (provider_for(args.model) if args.model else "anthropic")
+    provider = args.provider or (provider_for(args.model) if args.model else "openai")
     if args.dry_run:
         from agent_eval.fake_client import FakeClient, FakeOpenAIClient
         client = FakeOpenAIClient(questions) if provider == "openai" else FakeClient(questions)

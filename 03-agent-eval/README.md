@@ -23,15 +23,16 @@ A bug in the compiler can't quietly move the goalposts.
 ```bash
 # OpenAI (Chat Completions API with function tools)
 export OPENAI_API_KEY=sk-...
-uv run lab-eval --provider openai                 # default model gpt-6.2-sol
+uv run lab-eval                                   # OpenAI is the default provider (model gpt-6.2-sol)
+uv run lab-eval --provider openai                 # same thing, explicit
 uv run lab-eval --model gpt-6.2-astra             # the provider is guessed from the model name
 
 # Anthropic
 export ANTHROPIC_API_KEY=sk-ant-...
-uv run lab-eval                                   # default model claude-sonnet-5-5
+uv run lab-eval --provider anthropic              # default model claude-sonnet-5-5
 
 uv run lab-eval --questions q01,q03,q05 --repeats 3
-uv run lab-eval --dry-run --provider openai       # no key, no cost: checks the harness only
+uv run lab-eval --dry-run                         # no key, no cost: checks the harness only
 ```
 
 Both providers get the same prompts, tools and scoring, so you can compare models

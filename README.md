@@ -24,7 +24,7 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 uv sync                          # installs everything, including Apache's ossie SDK from GitHub
 uv run lab-validate --report     # 1. validate the model
 uv run lab-drift --html          # 2. drift report -> 02-drift-demo/report.html
-uv run lab-eval --dry-run        # 3. harness check (a real run needs OPENAI_API_KEY or ANTHROPIC_API_KEY)
+uv run lab-eval --dry-run        # 3. harness check (a real run needs OPENAI_API_KEY; --provider anthropic for Claude)
 uv run lab-mcp                   # 4. MCP server on stdio (see 04-mcp-server for client setup)
 uv run pytest                    # 40 tests; the converter has 109 more in 05-superset-converter/superset
 ```
