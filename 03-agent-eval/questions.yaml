@@ -1,0 +1,196 @@
+# Evaluation set: 20 business questions with single-number answers.
+#
+# gold      the official answer, computed from the Ossie model by the compiler
+# check_sql an independent hand-written query for the same answer; the test suite
+#           asserts both agree, so a compiler bug cannot quietly move the goalposts
+# kind      definition_sensitive: the answer depends on a business rule (test
+#           accounts, refunds, trials, what "revenue" means) that the raw schema
+#           does not reveal
+#           straightforward: little room for interpretation
+#
+# The data's "today" is 2026-11-30.
+questions:
+  - id: q01
+    kind: definition_sensitive
+    question: What was revenue in Q3 2026?
+    gold: {metric: net_revenue, filters: [{field: invoices.invoice_date, op: between, value: ["2026-07-01", "2026-09-30"]}]}
+    check_sql: |
+      SELECT (SELECT SUM(i.amount_usd) FROM raw.invoices i JOIN raw.accounts a USING (account_id)
+              WHERE i.status = 'paid' AND NOT a.is_test AND i.invoice_date BETWEEN '2026-07-01' AND '2026-09-30')
+           - (SELECT COALESCE(SUM(r.amount_usd), 0) FROM raw.refunds r JOIN raw.invoices i USING (invoice_id)
+              JOIN raw.accounts a ON a.account_id = i.account_id
+              WHERE NOT a.is_test AND i.invoice_date BETWEEN '2026-07-01' AND '2026-09-30')
+
+  - id: q02
+    kind: definition_sensitive
+    question: What was our total revenue in 2025?
+    gold: {metric: net_revenue, filters: [{field: invoices.invoice_date, op: between, value: ["2025-01-01", "2025-12-31"]}]}
+    check_sql: |
+      SELECT (SELECT SUM(i.amount_usd) FROM raw.invoices i JOIN raw.accounts a USING (account_id)
+              WHERE i.status = 'paid' AND NOT a.is_test AND year(i.invoice_date) = 2025)
+           - (SELECT COALESCE(SUM(r.amount_usd), 0) FROM raw.refunds r JOIN raw.invoices i USING (invoice_id)
+              JOIN raw.accounts a ON a.account_id = i.account_id
+              WHERE NOT a.is_test AND year(i.invoice_date) = 2025)
+
+  - id: q03
+    kind: definition_sensitive
+    question: How many customers do we have?
+    gold: {metric: paying_customers}
+    check_sql: |
+      SELECT COUNT(DISTINCT s.account_id) FROM raw.subscriptions s JOIN raw.accounts a USING (account_id)
+      WHERE s.status = 'active' AND NOT s.is_trial AND NOT a.is_test
+
+  - id: q04
+    kind: definition_sensitive
+    question: How many customers do we have in EMEA?
+    gold: {metric: paying_customers, filters: [{field: accounts.region, op: "=", value: EMEA}]}
+    check_sql: |
+      SELECT COUNT(DISTINCT s.account_id) FROM raw.subscriptions s JOIN raw.accounts a USING (account_id)
+      WHERE s.status = 'active' AND NOT s.is_trial AND NOT a.is_test AND a.region = 'EMEA'
+
+  - id: q05
+    kind: definition_sensitive
+    question: What is our ARR?
+    gold: {metric: arr}
+    check_sql: |
+      SELECT 12 * SUM(s.mrr_usd) FROM raw.subscriptions s JOIN raw.accounts a USING (account_id)
+      WHERE s.status = 'active' AND NOT s.is_trial AND NOT a.is_test
+
+  - id: q06
+    kind: definition_sensitive
+    question: What is our current MRR?
+    gold: {metric: mrr}
+    check_sql: |
+      SELECT SUM(s.mrr_usd) FROM raw.subscriptions s JOIN raw.accounts a USING (account_id)
+      WHERE s.status = 'active' AND NOT s.is_trial AND NOT a.is_test
+
+  - id: q07
+    kind: definition_sensitive
+    question: What is our win rate for deals closed in 2026? Answer as a fraction between 0 and 1.
+    gold: {metric: win_rate, filters: [{field: opportunities.close_date, op: between, value: ["2026-01-01", "2026-12-31"]}]}
+    check_sql: |
+      SELECT CAST(COUNT(*) FILTER (WHERE o.stage = 'Closed Won') AS DOUBLE)
+           / COUNT(*) FILTER (WHERE o.stage IN ('Closed Won', 'Closed Lost'))
+      FROM raw.opportunities o JOIN raw.accounts a USING (account_id)
+      WHERE NOT a.is_test AND year(o.close_date) = 2026
+
+  - id: q08
+    kind: definition_sensitive
+    question: How much revenue did Enterprise-segment customers generate in 2026?
+    gold:
+      metric: net_revenue
+      filters:
+        - {field: accounts.segment, op: "=", value: Enterprise}
+        - {field: invoices.invoice_date, op: between, value: ["2026-01-01", "2026-12-31"]}
+    check_sql: |
+      SELECT (SELECT SUM(i.amount_usd) FROM raw.invoices i JOIN raw.accounts a USING (account_id)
+              WHERE i.status = 'paid' AND NOT a.is_test AND a.segment = 'Enterprise' AND year(i.invoice_date) = 2026)
+           - (SELECT COALESCE(SUM(r.amount_usd), 0) FROM raw.refunds r JOIN raw.invoices i USING (invoice_id)
+              JOIN raw.accounts a ON a.account_id = i.account_id
+              WHERE NOT a.is_test AND a.segment = 'Enterprise' AND year(i.invoice_date) = 2026)
+
+  - id: q09
+    kind: definition_sensitive
+    question: What is the average monthly revenue per paying customer?
+    gold: {metric: arpa}
+    check_sql: |
+      SELECT SUM(s.mrr_usd) / COUNT(DISTINCT s.account_id) FROM raw.subscriptions s JOIN raw.accounts a USING (account_id)
+      WHERE s.status = 'active' AND NOT s.is_trial AND NOT a.is_test
+
+  - id: q10
+    kind: definition_sensitive
+    question: What were our bookings in Q2 2026?
+    gold: {metric: closed_won_amount, filters: [{field: opportunities.close_date, op: between, value: ["2026-04-01", "2026-06-30"]}]}
+    check_sql: |
+      SELECT SUM(o.amount_usd) FROM raw.opportunities o JOIN raw.accounts a USING (account_id)
+      WHERE o.stage = 'Closed Won' AND NOT a.is_test AND o.close_date BETWEEN '2026-04-01' AND '2026-06-30'
+
+  - id: q11
+    kind: definition_sensitive
+    question: What was our average deal size for deals won in 2026?
+    gold: {metric: avg_deal_size, filters: [{field: opportunities.close_date, op: between, value: ["2026-01-01", "2026-12-31"]}]}
+    check_sql: |
+      SELECT AVG(o.amount_usd) FROM raw.opportunities o JOIN raw.accounts a USING (account_id)
+      WHERE o.stage = 'Closed Won' AND NOT a.is_test AND year(o.close_date) = 2026
+
+  - id: q12
+    kind: definition_sensitive
+    question: How many deals did we win in 2026?
+    gold: {metric: won_deals, filters: [{field: opportunities.close_date, op: between, value: ["2026-01-01", "2026-12-31"]}]}
+    check_sql: |
+      SELECT COUNT(*) FROM raw.opportunities o JOIN raw.accounts a USING (account_id)
+      WHERE o.stage = 'Closed Won' AND NOT a.is_test AND year(o.close_date) = 2026
+
+  - id: q13
+    kind: definition_sensitive
+    question: What was revenue in North America in October 2026?
+    gold:
+      metric: net_revenue
+      filters:
+        - {field: accounts.region, op: "=", value: North America}
+        - {field: invoices.invoice_date, op: between, value: ["2026-10-01", "2026-10-31"]}
+    check_sql: |
+      SELECT (SELECT SUM(i.amount_usd) FROM raw.invoices i JOIN raw.accounts a USING (account_id)
+              WHERE i.status = 'paid' AND NOT a.is_test AND a.region = 'North America'
+                AND i.invoice_date BETWEEN '2026-10-01' AND '2026-10-31')
+           - (SELECT COALESCE(SUM(r.amount_usd), 0) FROM raw.refunds r JOIN raw.invoices i USING (invoice_id)
+              JOIN raw.accounts a ON a.account_id = i.account_id
+              WHERE NOT a.is_test AND a.region = 'North America' AND i.invoice_date BETWEEN '2026-10-01' AND '2026-10-31')
+
+  - id: q14
+    kind: definition_sensitive
+    question: What was our refund rate in 2026, as a fraction of gross revenue?
+    gold: {metric: refund_rate, filters: [{field: invoices.invoice_date, op: between, value: ["2026-01-01", "2026-12-31"]}]}
+    check_sql: |
+      SELECT (SELECT SUM(r.amount_usd) FROM raw.refunds r JOIN raw.invoices i USING (invoice_id)
+              JOIN raw.accounts a ON a.account_id = i.account_id WHERE NOT a.is_test AND year(i.invoice_date) = 2026)
+           / (SELECT SUM(i.amount_usd) FROM raw.invoices i JOIN raw.accounts a USING (account_id)
+              WHERE i.status = 'paid' AND NOT a.is_test AND year(i.invoice_date) = 2026)
+
+  - id: q15
+    kind: straightforward
+    question: What is the total value of our open sales pipeline?
+    gold: {metric: open_pipeline}
+    check_sql: |
+      SELECT SUM(o.amount_usd) FROM raw.opportunities o JOIN raw.accounts a USING (account_id)
+      WHERE o.stage NOT IN ('Closed Won', 'Closed Lost') AND NOT a.is_test
+
+  - id: q16
+    kind: straightforward
+    question: How many accounts are on a free trial right now?
+    gold: {metric: trial_accounts}
+    check_sql: |
+      SELECT COUNT(DISTINCT s.account_id) FROM raw.subscriptions s JOIN raw.accounts a USING (account_id)
+      WHERE s.status = 'trialing' AND s.is_trial AND NOT a.is_test
+
+  - id: q17
+    kind: definition_sensitive
+    question: How much MRR comes from the Growth plan?
+    gold: {metric: mrr, filters: [{field: subscriptions.plan, op: "=", value: Growth}]}
+    check_sql: |
+      SELECT SUM(s.mrr_usd) FROM raw.subscriptions s JOIN raw.accounts a USING (account_id)
+      WHERE s.status = 'active' AND NOT s.is_trial AND NOT a.is_test AND s.plan = 'Growth'
+
+  - id: q18
+    kind: straightforward
+    question: How much did we refund in total for invoices issued in 2026?
+    gold: {metric: refund_amount, filters: [{field: invoices.invoice_date, op: between, value: ["2026-01-01", "2026-12-31"]}]}
+    check_sql: |
+      SELECT SUM(r.amount_usd) FROM raw.refunds r JOIN raw.invoices i USING (invoice_id)
+      JOIN raw.accounts a ON a.account_id = i.account_id WHERE NOT a.is_test AND year(i.invoice_date) = 2026
+
+  - id: q19
+    kind: straightforward
+    question: How many paying customers are on annual billing?
+    gold: {metric: paying_customers, filters: [{field: subscriptions.billing_period, op: "=", value: annual}]}
+    check_sql: |
+      SELECT COUNT(DISTINCT s.account_id) FROM raw.subscriptions s JOIN raw.accounts a USING (account_id)
+      WHERE s.status = 'active' AND NOT s.is_trial AND NOT a.is_test AND s.billing_period = 'annual'
+
+  - id: q20
+    kind: definition_sensitive
+    question: What was gross revenue (before refunds) in September 2026?
+    gold: {metric: gross_revenue, filters: [{field: invoices.invoice_date, op: between, value: ["2026-09-01", "2026-09-30"]}]}
+    check_sql: |
+      SELECT SUM(i.amount_usd) FROM raw.invoices i JOIN raw.accounts a USING (account_id)
+      WHERE i.status = 'paid' AND NOT a.is_test AND i.invoice_date BETWEEN '2026-09-01' AND '2026-09-30'

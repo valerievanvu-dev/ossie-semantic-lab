@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/*.duckdb
+data/*.duckdb.wal
+03-agent-eval/results/*_dry-run/
+dist/

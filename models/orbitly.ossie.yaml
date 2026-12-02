@@ -1,0 +1,397 @@
+# Orbitly semantic model, written in Apache Ossie (incubating) format.
+#
+# Orbitly is a fictional B2B SaaS company. This file is the single source of truth
+# for what its business metrics mean. Every project in this repo reads it:
+#   01-model           validates it against the official Ossie JSON schema
+#   02-drift-demo      compares it with three teams' hand-written queries
+#   03-agent-eval      gives it to an AI agent as context
+#   04-mcp-server      serves it to AI agents as tools
+#   05-superset-converter  converts it to Apache Superset datasets and back
+version: "0.3.0.dev0"
+name: orbitly_saas
+description: >-
+  Revenue, recurring revenue, customer and sales-pipeline metrics for Orbitly,
+  a fictional B2B SaaS company. Data runs from mid-2024 to the as-of date 2026-11-30.
+ai_context:
+  instructions: >-
+    Always exclude internal test accounts (accounts.is_test = true) from business
+    metrics; every model-level metric below already does this. "Revenue" means
+    net_revenue (paid invoices minus refunds, dated by invoice date) unless the
+    user explicitly asks for gross or billed amounts. "Customers" means
+    paying_customers: accounts with an active, non-trial subscription. ARR means
+    current MRR x 12 from active paid subscriptions, not sales bookings.
+    Quarters are calendar quarters (Q3 = July to September). The data's as-of
+    date is 2026-11-30; "this year" means 2026.
+  synonyms: [Orbitly, SaaS metrics, revenue model]
+  examples:
+    - What was net revenue in Q3 2026?
+    - How many paying customers do we have by region?
+    - What is our win rate this year?
+
+datasets:
+  - name: accounts
+    source: raw.accounts
+    primary_key: [account_id]
+    description: One row per customer or prospect account, including internal test accounts.
+    ai_context:
+      synonyms: [customers, logos, companies, clients]
+    fields:
+      - name: account_id
+        expression: {sql: account_id}
+        datatype: Integer
+      - name: account_name
+        expression: {sql: account_name}
+        datatype: String
+      - name: industry
+        expression: {sql: industry}
+        datatype: String
+        description: Industry vertical of the account.
+        ai_context: {synonyms: [vertical, sector]}
+      - name: region
+        expression: {sql: region}
+        datatype: String
+        description: Sales region (North America, EMEA, APAC, LATAM).
+        ai_context: {synonyms: [geo, geography, territory]}
+      - name: segment
+        expression: {sql: segment}
+        datatype: String
+        description: Customer size segment (SMB, Mid-Market, Enterprise).
+        ai_context: {synonyms: [tier, company size]}
+      - name: created_date
+        expression: {sql: created_at}
+        datatype: Date
+        description: Date the account record was created.
+      - name: is_test
+        expression: {sql: is_test}
+        datatype: Boolean
+        description: True for Orbitly's internal QA accounts. These are never real customers.
+        ai_context:
+          instructions: Exclude rows where is_test is true from every business metric.
+      - name: sales_owner
+        expression: {sql: sales_owner}
+        datatype: String
+        ai_context: {synonyms: [account executive, AE, rep]}
+
+  - name: subscriptions
+    source: raw.subscriptions
+    primary_key: [subscription_id]
+    description: >-
+      One row per subscription. Trials are subscriptions with is_trial = true and
+      status 'trialing'; they carry the plan's list-price MRR but pay nothing.
+    fields:
+      - name: subscription_id
+        expression: {sql: subscription_id}
+        datatype: Integer
+      - name: account_id
+        expression: {sql: account_id}
+        datatype: Integer
+      - name: plan
+        expression: {sql: plan}
+        datatype: String
+        ai_context: {synonyms: [tier, package, pricing plan]}
+      - name: billing_period
+        expression: {sql: billing_period}
+        datatype: String
+        description: monthly or annual billing.
+      - name: mrr_usd
+        expression: {sql: mrr_usd}
+        datatype: Decimal
+        description: Monthly recurring revenue of the subscription in USD, after discounts.
+      - name: status
+        expression: {sql: status}
+        datatype: String
+        description: active, cancelled or trialing.
+      - name: is_trial
+        expression: {sql: is_trial}
+        datatype: Boolean
+      - name: is_paying
+        expression: {sql: "status = 'active' AND NOT is_trial"}
+        datatype: Boolean
+        description: True when the subscription is active and not a free trial.
+      - name: start_date
+        expression: {sql: start_date}
+        datatype: Date
+      - name: end_date
+        expression: {sql: end_date}
+        datatype: Date
+        dimension: {is_time: false}
+        description: Cancellation date; empty while the subscription is active.
+
+  - name: invoices
+    source: raw.invoices
+    primary_key: [invoice_id]
+    description: One row per invoice. Only invoices with status 'paid' count as revenue.
+    ai_context:
+      synonyms: [bills, billing, charges]
+    fields:
+      - name: invoice_id
+        expression: {sql: invoice_id}
+        datatype: Integer
+      - name: account_id
+        expression: {sql: account_id}
+        datatype: Integer
+      - name: subscription_id
+        expression: {sql: subscription_id}
+        datatype: Integer
+      - name: invoice_date
+        expression: {sql: invoice_date}
+        datatype: Date
+        description: Date the invoice was issued. Revenue is dated by this field.
+        ai_context: {synonyms: [billing date, revenue date]}
+      - name: amount_usd
+        expression: {sql: amount_usd}
+        datatype: Decimal
+      - name: status
+        expression: {sql: status}
+        datatype: String
+        description: paid, open (not yet paid) or void (cancelled, never counts).
+      - name: paid_date
+        expression: {sql: paid_at}
+        datatype: Date
+        dimension: {is_time: false}
+        description: Date payment was received; empty for open and void invoices.
+    metrics:
+      - name: invoice_count
+        expression: {sql: COUNT(invoice_id)}
+        datatype: Integer
+        description: >-
+          Number of invoice records of any status, including test accounts. A
+          data-quality count, not a business metric.
+
+  - name: refunds
+    source: raw.refunds
+    primary_key: [refund_id]
+    description: One row per refund issued against a paid invoice.
+    fields:
+      - name: refund_id
+        expression: {sql: refund_id}
+        datatype: Integer
+      - name: invoice_id
+        expression: {sql: invoice_id}
+        datatype: Integer
+      - name: refund_date
+        expression: {sql: refund_date}
+        datatype: Date
+      - name: amount_usd
+        expression: {sql: amount_usd}
+        datatype: Decimal
+      - name: reason
+        expression: {sql: reason}
+        datatype: String
+
+  - name: opportunities
+    source: raw.opportunities
+    primary_key: [opportunity_id]
+    description: One row per sales opportunity (deal) in the CRM.
+    ai_context:
+      synonyms: [deals, opps, pipeline]
+    fields:
+      - name: opportunity_id
+        expression: {sql: opportunity_id}
+        datatype: Integer
+      - name: account_id
+        expression: {sql: account_id}
+        datatype: Integer
+      - name: owner
+        expression: {sql: owner}
+        datatype: String
+        ai_context: {synonyms: [account executive, AE, rep, sales rep]}
+      - name: stage
+        expression: {sql: stage}
+        datatype: String
+        description: >-
+          Prospecting, Discovery, Proposal, Negotiation (open stages), or
+          Closed Won / Closed Lost.
+      - name: amount_usd
+        expression: {sql: amount_usd}
+        datatype: Decimal
+        description: Annual contract value the rep entered for the deal.
+      - name: created_date
+        expression: {sql: created_date}
+        datatype: Date
+      - name: close_date
+        expression: {sql: close_date}
+        datatype: Date
+        description: Actual close date for closed deals; expected close date for open deals.
+      - name: deal_type
+        expression: {sql: deal_type}
+        datatype: String
+        description: New Business or Expansion.
+    metrics:
+      - name: opportunity_count
+        expression: {sql: COUNT(opportunity_id)}
+        datatype: Integer
+        description: >-
+          Number of opportunity records in any stage, including test accounts. A
+          data-quality count, not a business metric.
+
+relationships:
+  - name: subscriptions_to_accounts
+    from: subscriptions
+    to: accounts
+    from_columns: [account_id]
+    to_columns: [account_id]
+    cardinality: ManyToOne
+  - name: invoices_to_accounts
+    from: invoices
+    to: accounts
+    from_columns: [account_id]
+    to_columns: [account_id]
+    cardinality: ManyToOne
+  - name: invoices_to_subscriptions
+    from: invoices
+    to: subscriptions
+    from_columns: [subscription_id]
+    to_columns: [subscription_id]
+    cardinality: ManyToOne
+  - name: refunds_to_invoices
+    from: refunds
+    to: invoices
+    from_columns: [invoice_id]
+    to_columns: [invoice_id]
+    cardinality: ManyToOne
+  - name: opportunities_to_accounts
+    from: opportunities
+    to: accounts
+    from_columns: [account_id]
+    to_columns: [account_id]
+    cardinality: ManyToOne
+
+metrics:
+  # --- Revenue ----------------------------------------------------------------
+  - name: gross_revenue
+    expression:
+      sql: >-
+        SUM(CASE WHEN invoices.status = 'paid' AND NOT accounts.is_test
+        THEN invoices.amount_usd END)
+    datatype: Decimal
+    description: Paid invoice amounts, dated by invoice date, excluding test accounts. Before refunds.
+    ai_context: {synonyms: [gross sales, paid billings, collected revenue]}
+
+  - name: refund_amount
+    expression:
+      sql: SUM(CASE WHEN NOT accounts.is_test THEN refunds.amount_usd END)
+    datatype: Decimal
+    description: >-
+      Refunds issued, excluding test accounts. When sliced by invoice date, each
+      refund is attributed to the date of the invoice it reverses.
+    ai_context: {synonyms: [refunds, credits, money returned]}
+
+  - name: net_revenue
+    expression:
+      sql: >-
+        COALESCE(SUM(CASE WHEN invoices.status = 'paid' AND NOT accounts.is_test
+        THEN invoices.amount_usd END), 0)
+        - COALESCE(SUM(CASE WHEN NOT accounts.is_test THEN refunds.amount_usd END), 0)
+    datatype: Decimal
+    description: >-
+      The official revenue number: paid invoices minus refunds, excluding test
+      accounts, dated by invoice date.
+    ai_context:
+      synonyms: [revenue, sales, net sales, income, topline]
+      instructions: Use this metric whenever someone asks for "revenue" without qualification.
+
+  - name: refund_rate
+    expression:
+      sql: >-
+        SUM(CASE WHEN NOT accounts.is_test THEN refunds.amount_usd END)
+        / NULLIF(SUM(CASE WHEN invoices.status = 'paid' AND NOT accounts.is_test
+        THEN invoices.amount_usd END), 0)
+    datatype: Float
+    description: Refund amount divided by gross revenue (a ratio between 0 and 1).
+
+  # --- Recurring revenue and customers (current snapshot) -----------------------
+  - name: mrr
+    expression:
+      sql: >-
+        SUM(CASE WHEN subscriptions.status = 'active' AND NOT subscriptions.is_trial
+        AND NOT accounts.is_test THEN subscriptions.mrr_usd END)
+    datatype: Decimal
+    description: Current monthly recurring revenue from active, paid (non-trial) subscriptions.
+    ai_context: {synonyms: [monthly recurring revenue, MRR]}
+
+  - name: arr
+    expression:
+      sql: >-
+        12 * SUM(CASE WHEN subscriptions.status = 'active' AND NOT subscriptions.is_trial
+        AND NOT accounts.is_test THEN subscriptions.mrr_usd END)
+    datatype: Decimal
+    description: Annual recurring revenue = current MRR x 12. Not the same as sales bookings.
+    ai_context: {synonyms: [annual recurring revenue, ARR, run rate]}
+
+  - name: paying_customers
+    expression:
+      sql: >-
+        COUNT(DISTINCT CASE WHEN subscriptions.status = 'active' AND NOT subscriptions.is_trial
+        AND NOT accounts.is_test THEN subscriptions.account_id END)
+    datatype: Integer
+    description: Accounts with at least one active, paid (non-trial) subscription.
+    ai_context: {synonyms: [customers, active customers, paying accounts, logos]}
+
+  - name: trial_accounts
+    expression:
+      sql: >-
+        COUNT(DISTINCT CASE WHEN subscriptions.status = 'trialing' AND subscriptions.is_trial
+        AND NOT accounts.is_test THEN subscriptions.account_id END)
+    datatype: Integer
+    description: Accounts currently on a free trial.
+    ai_context: {synonyms: [trials, trialing accounts, free trials]}
+
+  - name: arpa
+    expression:
+      sql: >-
+        SUM(CASE WHEN subscriptions.status = 'active' AND NOT subscriptions.is_trial
+        AND NOT accounts.is_test THEN subscriptions.mrr_usd END)
+        / NULLIF(COUNT(DISTINCT CASE WHEN subscriptions.status = 'active'
+        AND NOT subscriptions.is_trial AND NOT accounts.is_test
+        THEN subscriptions.account_id END), 0)
+    datatype: Decimal
+    description: Average MRR per paying customer.
+    ai_context: {synonyms: [average revenue per account, ARPA, ARPU]}
+
+  # --- Sales pipeline ---------------------------------------------------------
+  - name: won_deals
+    expression:
+      sql: COUNT(CASE WHEN opportunities.stage = 'Closed Won' AND NOT accounts.is_test THEN 1 END)
+    datatype: Integer
+    description: Number of opportunities closed won, excluding test accounts. Slice by close_date.
+
+  - name: closed_won_amount
+    expression:
+      sql: >-
+        SUM(CASE WHEN opportunities.stage = 'Closed Won' AND NOT accounts.is_test
+        THEN opportunities.amount_usd END)
+    datatype: Decimal
+    description: Contract value of closed-won deals (bookings), excluding test accounts.
+    ai_context: {synonyms: [bookings, closed won, new bookings]}
+
+  - name: win_rate
+    expression:
+      sql: >-
+        CAST(COUNT(CASE WHEN opportunities.stage = 'Closed Won' AND NOT accounts.is_test THEN 1 END) AS DOUBLE)
+        / NULLIF(COUNT(CASE WHEN opportunities.stage IN ('Closed Won', 'Closed Lost')
+        AND NOT accounts.is_test THEN 1 END), 0)
+    datatype: Float
+    description: >-
+      Closed won / (closed won + closed lost), excluding test accounts. Open deals
+      are not in the denominator. A ratio between 0 and 1; slice by close_date.
+    ai_context: {synonyms: [close rate, conversion rate, win percentage]}
+
+  - name: avg_deal_size
+    expression:
+      sql: >-
+        SUM(CASE WHEN opportunities.stage = 'Closed Won' AND NOT accounts.is_test
+        THEN opportunities.amount_usd END)
+        / NULLIF(COUNT(CASE WHEN opportunities.stage = 'Closed Won' AND NOT accounts.is_test THEN 1 END), 0)
+    datatype: Decimal
+    description: Average contract value of closed-won deals.
+    ai_context: {synonyms: [average contract value, ACV, average deal]}
+
+  - name: open_pipeline
+    expression:
+      sql: >-
+        SUM(CASE WHEN opportunities.stage NOT IN ('Closed Won', 'Closed Lost')
+        AND NOT accounts.is_test THEN opportunities.amount_usd END)
+    datatype: Decimal
+    description: Total contract value of open opportunities, excluding test accounts.
+    ai_context: {synonyms: [pipeline, open pipe, pipeline value]}

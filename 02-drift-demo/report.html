@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic drift at Orbitly</title>
+<style>
+  :root { --ink:#1d1d1f; --muted:#6b6b70; --line:#e6e6e9; --accent:#2f5bd3; --grey:#c9c9cf; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#fff; color:var(--ink); font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif; }
+  main { max-width:960px; width:100%; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:clamp(28px,4vw,40px); line-height:1.15; margin:0 0 8px; }
+  .lede { color:var(--muted); max-width:720px; }
+  .card { border-top:1px solid var(--line); padding:28px 0; }
+  h2 { font-size:22px; margin:0 0 4px; }
+  .headline { margin:0 0 16px; }
+  .bars { display:grid; gap:8px; margin:0 0 20px; }
+  .bar-row { display:grid; grid-template-columns:150px 1fr 110px; gap:12px; align-items:center; }
+  .bar-label { font-size:15px; }
+  .bar-track { background:#f3f3f5; border-radius:4px; height:22px; overflow:hidden; }
+  .bar { display:block; height:100%; background:var(--grey); }
+  .official .bar { background:var(--accent); }
+  .official .bar-label, .official .bar-value { font-weight:600; color:var(--accent); }
+  .bar-value { text-align:right; font-variant-numeric:tabular-nums; font-size:15px; }
+  .table-wrap { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:15px; }
+  th, td { text-align:left; vertical-align:top; padding:10px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; }
+  .num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .muted { color:var(--muted); font-size:14px; }
+  .official-row td { background:#f4f7fe; }
+  details summary { cursor:pointer; color:var(--accent); font-size:14px; margin-top:6px; min-height:24px; }
+  pre { background:#f6f6f8; padding:12px; border-radius:6px; overflow-x:auto; font-size:13px; line-height:1.45; }
+  code { font-size:14px; }
+  @media (max-width:600px) {
+    .bar-row { grid-template-columns:1fr 100px; } .bar-track { grid-column:1 / -1; grid-row:2; }
+    thead { display:none; }
+    table, tbody { display:block; }
+    tr { display:grid; grid-template-columns:1fr auto auto; gap:4px 12px; padding:12px 0; border-bottom:1px solid var(--line); }
+    td { display:block; border:0; padding:0 4px; }
+    td:nth-child(4) { grid-column:1 / -1; }
+    .official-row { background:#f4f7fe; }
+  }
+</style></head>
+<body><main>
+  <h1>Same question, four different answers</h1>
+  <p class="lede">Orbitly is a fictional SaaS company. Three teams each wrote a reasonable query for the same
+  business question, and each made one judgment call differently. The blue bar is the answer from the
+  <a href="https://ossie.apache.org/">Apache Ossie</a> semantic model, where the definition is written once and every tool reads it.</p>
+  
+<section class="card">
+  <h2>What was revenue in Q3 2026?</h2>
+  <p class="headline">Four answers: <strong>96% apart</strong>.</p>
+  <div class="bars" role="img" aria-label="What was revenue in Q3 2026? answered by each team and by the Ossie model">
+    <div class="bar-row"><span class="bar-label">Marketing</span><span class="bar-track"><span class="bar" style="width:100.0%"></span></span><span class="bar-value">$862,753</span></div>
+<div class="bar-row official"><span class="bar-label">Ossie (official)</span><span class="bar-track"><span class="bar" style="width:93.4%"></span></span><span class="bar-value">$806,155</span></div>
+<div class="bar-row"><span class="bar-label">Finance</span><span class="bar-track"><span class="bar" style="width:65.6%"></span></span><span class="bar-value">$566,012</span></div>
+<div class="bar-row"><span class="bar-label">Sales</span><span class="bar-track"><span class="bar" style="width:51.1%"></span></span><span class="bar-value">$440,597</span></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Team</th><th class="num">Their number</th><th class="num">vs official</th><th>The one decision that differs</th></tr></thead>
+    <tbody><tr><td><strong>Sales</strong><br><span class='muted'>Q3 revenue (closed won)</span></td><td class='num'>$440,597</td><td class='num'>-45%</td><td>Reports bookings (annual contract value of deals signed) as revenue, including test accounts.<details><summary>SQL</summary><pre>SELECT SUM(amount_usd)
+FROM raw.opportunities
+WHERE stage = &#x27;Closed Won&#x27;
+  AND close_date BETWEEN &#x27;2026-07-01&#x27; AND &#x27;2026-09-30&#x27;</pre></details></td></tr><tr><td><strong>Finance</strong><br><span class='muted'>Q3 cash collected</span></td><td class='num'>$566,012</td><td class='num'>-30%</td><td>Dates revenue by when cash arrived (paid_at), not invoice date, and ignores refunds.<details><summary>SQL</summary><pre>SELECT SUM(i.amount_usd)
+FROM raw.invoices i
+JOIN raw.accounts a USING (account_id)
+WHERE i.status = &#x27;paid&#x27; AND NOT a.is_test
+  AND i.paid_at BETWEEN &#x27;2026-07-01&#x27; AND &#x27;2026-09-30&#x27;</pre></details></td></tr><tr><td><strong>Marketing</strong><br><span class='muted'>Q3 revenue</span></td><td class='num'>$862,753</td><td class='num'>+7%</td><td>Forgets to exclude internal test accounts and ignores refunds.<details><summary>SQL</summary><pre>SELECT SUM(amount_usd)
+FROM raw.invoices
+WHERE status = &#x27;paid&#x27;
+  AND invoice_date BETWEEN &#x27;2026-07-01&#x27; AND &#x27;2026-09-30&#x27;</pre></details></td></tr>
+      <tr class="official-row"><td><strong>Ossie model</strong><br><span class="muted">metric <code>net_revenue</code></span></td>
+      <td class="num">$806,155</td><td class="num">official</td>
+      <td>The official revenue number: paid invoices minus refunds, excluding test accounts, dated by invoice date.<details><summary>SQL generated from the model</summary><pre>WITH agg_1 AS (
+  SELECT
+    SUM(
+      CASE
+        WHEN invoices.status = &#x27;paid&#x27; AND NOT accounts.is_test
+        THEN invoices.amount_usd
+      END
+    ) AS value
+  FROM raw.invoices AS invoices
+  LEFT JOIN raw.accounts AS accounts
+    ON invoices.account_id = accounts.account_id
+  WHERE
+    invoices.invoice_date BETWEEN CAST(&#x27;2026-07-01&#x27; AS DATE) AND CAST(&#x27;2026-09-30&#x27; AS DATE)
+), agg_2 AS (
+  SELECT
+    SUM(CASE WHEN NOT accounts.is_test THEN refunds.amount_usd END) AS value
+  FROM raw.refunds AS refunds
+  LEFT JOIN raw.invoices AS invoices
+    ON refunds.invoice_id = invoices.invoice_id
+  LEFT JOIN raw.accounts AS accounts
+    ON invoices.account_id = accounts.account_id
+  WHERE
+    invoices.invoice_date BETWEEN CAST(&#x27;2026-07-01&#x27; AS DATE) AND CAST(&#x27;2026-09-30&#x27; AS DATE)
+)
+SELECT
+  COALESCE(agg_1.value, 0) - COALESCE(agg_2.value, 0) AS net_revenue
+FROM agg_1
+CROSS JOIN agg_2</pre></details></td></tr>
+    </tbody></table></div>
+</section>
+<section class="card">
+  <h2>How many customers do we have?</h2>
+  <p class="headline">Four answers: <strong>the highest is 6.2x the lowest</strong>.</p>
+  <div class="bars" role="img" aria-label="How many customers do we have? answered by each team and by the Ossie model">
+    <div class="bar-row"><span class="bar-label">Marketing</span><span class="bar-track"><span class="bar" style="width:100.0%"></span></span><span class="bar-value">420</span></div>
+<div class="bar-row"><span class="bar-label">Customer Success</span><span class="bar-track"><span class="bar" style="width:32.9%"></span></span><span class="bar-value">138</span></div>
+<div class="bar-row official"><span class="bar-label">Ossie (official)</span><span class="bar-track"><span class="bar" style="width:20.5%"></span></span><span class="bar-value">86</span></div>
+<div class="bar-row"><span class="bar-label">Finance</span><span class="bar-track"><span class="bar" style="width:16.2%"></span></span><span class="bar-value">68</span></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Team</th><th class="num">Their number</th><th class="num">vs official</th><th>The one decision that differs</th></tr></thead>
+    <tbody><tr><td><strong>Customer Success</strong><br><span class='muted'>Active customers</span></td><td class='num'>138</td><td class='num'>+60%</td><td>Counts free trials and test accounts as customers.<details><summary>SQL</summary><pre>SELECT COUNT(DISTINCT account_id)
+FROM raw.subscriptions
+WHERE status IN (&#x27;active&#x27;, &#x27;trialing&#x27;)</pre></details></td></tr><tr><td><strong>Marketing</strong><br><span class='muted'>Customer accounts</span></td><td class='num'>420</td><td class='num'>+388%</td><td>Counts every account in the CRM, including prospects who never bought.<details><summary>SQL</summary><pre>SELECT COUNT(*)
+FROM raw.accounts
+WHERE NOT is_test</pre></details></td></tr><tr><td><strong>Finance</strong><br><span class='muted'>Billed customers (Nov)</span></td><td class='num'>68</td><td class='num'>-21%</td><td>Counts accounts invoiced this month, which misses annual payers billed in other months.<details><summary>SQL</summary><pre>SELECT COUNT(DISTINCT i.account_id)
+FROM raw.invoices i
+JOIN raw.accounts a USING (account_id)
+WHERE NOT a.is_test AND i.status &lt;&gt; &#x27;void&#x27;
+  AND i.invoice_date BETWEEN &#x27;2026-11-01&#x27; AND &#x27;2026-11-30&#x27;</pre></details></td></tr>
+      <tr class="official-row"><td><strong>Ossie model</strong><br><span class="muted">metric <code>paying_customers</code></span></td>
+      <td class="num">86</td><td class="num">official</td>
+      <td>Accounts with at least one active, paid (non-trial) subscription.<details><summary>SQL generated from the model</summary><pre>WITH agg_1 AS (
+  SELECT
+    COUNT(
+      DISTINCT CASE
+        WHEN subscriptions.status = &#x27;active&#x27;
+        AND NOT subscriptions.is_trial
+        AND NOT accounts.is_test
+        THEN subscriptions.account_id
+      END
+    ) AS value
+  FROM raw.subscriptions AS subscriptions
+  LEFT JOIN raw.accounts AS accounts
+    ON subscriptions.account_id = accounts.account_id
+)
+SELECT
+  agg_1.value AS paying_customers
+FROM agg_1</pre></details></td></tr>
+    </tbody></table></div>
+</section>
+<section class="card">
+  <h2>What is our ARR?</h2>
+  <p class="headline">Four answers: <strong>the highest is 3.4x the lowest</strong>.</p>
+  <div class="bars" role="img" aria-label="What is our ARR? answered by each team and by the Ossie model">
+    <div class="bar-row"><span class="bar-label">Customer Success</span><span class="bar-track"><span class="bar" style="width:100.0%"></span></span><span class="bar-value">$4,300,130</span></div>
+<div class="bar-row"><span class="bar-label">Board deck</span><span class="bar-track"><span class="bar" style="width:59.8%"></span></span><span class="bar-value">$2,571,302</span></div>
+<div class="bar-row official"><span class="bar-label">Ossie (official)</span><span class="bar-track"><span class="bar" style="width:54.9%"></span></span><span class="bar-value">$2,361,173</span></div>
+<div class="bar-row"><span class="bar-label">Sales</span><span class="bar-track"><span class="bar" style="width:29.8%"></span></span><span class="bar-value">$1,283,524</span></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Team</th><th class="num">Their number</th><th class="num">vs official</th><th>The one decision that differs</th></tr></thead>
+    <tbody><tr><td><strong>Sales</strong><br><span class='muted'>ARR (bookings, last 12 months)</span></td><td class='num'>$1,283,524</td><td class='num'>-46%</td><td>Adds up closed-won contract values (bookings), not what is actually billed and still active.<details><summary>SQL</summary><pre>SELECT SUM(amount_usd)
+FROM raw.opportunities
+WHERE stage = &#x27;Closed Won&#x27;
+  AND close_date BETWEEN &#x27;2025-12-01&#x27; AND &#x27;2026-11-30&#x27;</pre></details></td></tr><tr><td><strong>Customer Success</strong><br><span class='muted'>ARR (all live subscriptions)</span></td><td class='num'>$4,300,130</td><td class='num'>+82%</td><td>Includes free trials at list price, plus test accounts.<details><summary>SQL</summary><pre>SELECT 12 * SUM(mrr_usd)
+FROM raw.subscriptions
+WHERE status IN (&#x27;active&#x27;, &#x27;trialing&#x27;)</pre></details></td></tr><tr><td><strong>Board deck</strong><br><span class='muted'>ARR</span></td><td class='num'>$2,571,302</td><td class='num'>+9%</td><td>Right logic, but forgets to exclude internal test accounts.<details><summary>SQL</summary><pre>SELECT 12 * SUM(s.mrr_usd)
+FROM raw.subscriptions s
+WHERE s.status = &#x27;active&#x27; AND NOT s.is_trial</pre></details></td></tr>
+      <tr class="official-row"><td><strong>Ossie model</strong><br><span class="muted">metric <code>arr</code></span></td>
+      <td class="num">$2,361,173</td><td class="num">official</td>
+      <td>Annual recurring revenue = current MRR x 12. Not the same as sales bookings.<details><summary>SQL generated from the model</summary><pre>WITH agg_1 AS (
+  SELECT
+    SUM(
+      CASE
+        WHEN subscriptions.status = &#x27;active&#x27;
+        AND NOT subscriptions.is_trial
+        AND NOT accounts.is_test
+        THEN subscriptions.mrr_usd
+      END
+    ) AS value
+  FROM raw.subscriptions AS subscriptions
+  LEFT JOIN raw.accounts AS accounts
+    ON subscriptions.account_id = accounts.account_id
+)
+SELECT
+  12 * agg_1.value AS arr
+FROM agg_1</pre></details></td></tr>
+    </tbody></table></div>
+</section>
+<section class="card">
+  <h2>What is our win rate in 2026?</h2>
+  <p class="headline">Four answers: <strong>64% apart</strong>.</p>
+  <div class="bars" role="img" aria-label="What is our win rate in 2026? answered by each team and by the Ossie model">
+    <div class="bar-row"><span class="bar-label">RevOps</span><span class="bar-track"><span class="bar" style="width:100.0%"></span></span><span class="bar-value">34.2%</span></div>
+<div class="bar-row official"><span class="bar-label">Ossie (official)</span><span class="bar-track"><span class="bar" style="width:96.7%"></span></span><span class="bar-value">33.0%</span></div>
+<div class="bar-row"><span class="bar-label">Marketing</span><span class="bar-track"><span class="bar" style="width:77.3%"></span></span><span class="bar-value">26.4%</span></div>
+<div class="bar-row"><span class="bar-label">Sales leadership</span><span class="bar-track"><span class="bar" style="width:60.9%"></span></span><span class="bar-value">20.8%</span></div>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Team</th><th class="num">Their number</th><th class="num">vs official</th><th>The one decision that differs</th></tr></thead>
+    <tbody><tr><td><strong>Sales leadership</strong><br><span class='muted'>Win rate</span></td><td class='num'>20.8%</td><td class='num'>-37%</td><td>Divides by all deals created this year, including ones still open, and includes test accounts.<details><summary>SQL</summary><pre>SELECT CAST(COUNT(*) FILTER (WHERE stage = &#x27;Closed Won&#x27;) AS DOUBLE) / COUNT(*)
+FROM raw.opportunities
+WHERE created_date BETWEEN &#x27;2026-01-01&#x27; AND &#x27;2026-11-30&#x27;</pre></details></td></tr><tr><td><strong>RevOps</strong><br><span class='muted'>Win rate (closed deals)</span></td><td class='num'>34.2%</td><td class='num'>+3%</td><td>Right logic, but includes internal test accounts, which are always &#x27;won&#x27;.<details><summary>SQL</summary><pre>SELECT CAST(COUNT(*) FILTER (WHERE stage = &#x27;Closed Won&#x27;) AS DOUBLE)
+     / COUNT(*) FILTER (WHERE stage IN (&#x27;Closed Won&#x27;, &#x27;Closed Lost&#x27;))
+FROM raw.opportunities
+WHERE close_date BETWEEN &#x27;2026-01-01&#x27; AND &#x27;2026-11-30&#x27;</pre></details></td></tr><tr><td><strong>Marketing</strong><br><span class='muted'>Lead-to-win rate</span></td><td class='num'>26.4%</td><td class='num'>-20%</td><td>Divides all-time wins by every account ever created: a funnel metric, not a win rate.<details><summary>SQL</summary><pre>SELECT CAST(COUNT(*) FILTER (WHERE o.stage = &#x27;Closed Won&#x27;) AS DOUBLE)
+     / (SELECT COUNT(*) FROM raw.accounts WHERE NOT is_test)
+FROM raw.opportunities o
+JOIN raw.accounts a USING (account_id)
+WHERE NOT a.is_test</pre></details></td></tr>
+      <tr class="official-row"><td><strong>Ossie model</strong><br><span class="muted">metric <code>win_rate</code></span></td>
+      <td class="num">33.0%</td><td class="num">official</td>
+      <td>Closed won / (closed won + closed lost), excluding test accounts. Open deals are not in the denominator. A ratio between 0 and 1; slice by close_date.<details><summary>SQL generated from the model</summary><pre>WITH agg_1 AS (
+  SELECT
+    COUNT(CASE WHEN opportunities.stage = &#x27;Closed Won&#x27; AND NOT accounts.is_test THEN 1 END) AS value
+  FROM raw.opportunities AS opportunities
+  LEFT JOIN raw.accounts AS accounts
+    ON opportunities.account_id = accounts.account_id
+  WHERE
+    opportunities.close_date BETWEEN CAST(&#x27;2026-01-01&#x27; AS DATE) AND CAST(&#x27;2026-11-30&#x27; AS DATE)
+), agg_2 AS (
+  SELECT
+    COUNT(
+      CASE
+        WHEN opportunities.stage IN (&#x27;Closed Won&#x27;, &#x27;Closed Lost&#x27;) AND NOT accounts.is_test
+        THEN 1
+      END
+    ) AS value
+  FROM raw.opportunities AS opportunities
+  LEFT JOIN raw.accounts AS accounts
+    ON opportunities.account_id = accounts.account_id
+  WHERE
+    opportunities.close_date BETWEEN CAST(&#x27;2026-01-01&#x27; AS DATE) AND CAST(&#x27;2026-11-30&#x27; AS DATE)
+)
+SELECT
+  CAST(agg_1.value AS DOUBLE) / NULLIF(agg_2.value, 0) AS win_rate
+FROM agg_1
+CROSS JOIN agg_2</pre></details></td></tr>
+    </tbody></table></div>
+</section>
+  <p class="muted">Generated by <code>uv run lab-drift --html</code> from <code>models/orbitly.ossie.yaml</code> and synthetic data.</p>
+</main></body></html>
